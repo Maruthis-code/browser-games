@@ -1,0 +1,1193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SECTOR ZERO</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  background: #0a0a0f;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100vh;
+  overflow: hidden;
+}
+canvas {
+  display: block;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  border: 2px solid #222;
+}
+</style>
+</head>
+<body>
+<canvas id="gameCanvas"></canvas>
+<script>
+// ============================================================
+// CONFIG
+// ============================================================
+const CFG = {
+  W: 480, H: 360, TILE: 16,
+  PLAYER_SPEED: 95,
+  SHOOT_RATE: 0.22,
+  BULLET_SPEED: 260,
+  BULLET_LIFE: 1.4,
+  PLAYER_R: 5,
+  ENEMY_R: 6,
+  MUZZLE_DUR: 0.08,
+  INVINCIBILITY: 1.5,
+  COMBO_WINDOW: 2.0,
+  LEVEL_COMPLETE_DELAY: 3.2,
+  ACTIVATION_R: 220,
+  SHAKE_DUR: 0.2,
+  SHAKE_MAG: 3,
+};
+
+// ============================================================
+// CANVAS SETUP
+// ============================================================
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+canvas.width = CFG.W;
+canvas.height = CFG.H;
+
+function resizeCanvas() {
+  const scaleX = window.innerWidth / CFG.W;
+  const scaleY = window.innerHeight / CFG.H;
+  const scale = Math.min(scaleX, scaleY);
+  canvas.style.width  = Math.floor(CFG.W * scale) + 'px';
+  canvas.style.height = Math.floor(CFG.H * scale) + 'px';
+}
+resizeCanvas();
+window.addEventListener('resize', resizeCanvas);
+
+// ============================================================
+// INPUT
+// ============================================================
+const keys = {};
+const mouse = { x: CFG.W / 2, y: CFG.H / 2, down: false };
+
+window.addEventListener('keydown', e => {
+  keys[e.key] = true;
+  if (gameState === STATES.MENU) startGame();
+  if ((e.key === 'r' || e.key === 'R') && gameState === STATES.GAME_OVER) startGame();
+  e.preventDefault && ['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key) && e.preventDefault();
+});
+window.addEventListener('keyup', e => { keys[e.key] = false; });
+
+canvas.addEventListener('mousemove', e => {
+  const rect = canvas.getBoundingClientRect();
+  mouse.x = (e.clientX - rect.left) * (CFG.W / rect.width);
+  mouse.y = (e.clientY - rect.top)  * (CFG.H / rect.height);
+});
+canvas.addEventListener('mousedown', e => {
+  mouse.down = true;
+  if (gameState === STATES.MENU) startGame();
+  if (gameState === STATES.GAME_OVER) startGame();
+});
+canvas.addEventListener('mouseup', () => { mouse.down = false; });
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+// ============================================================
+// GAME STATES
+// ============================================================
+const STATES = { MENU: 0, PLAYING: 1, LEVEL_COMPLETE: 2, GAME_OVER: 3 };
+let gameState = STATES.MENU;
+
+// ============================================================
+// LEVEL DATA
+// ============================================================
+// Map legend: 1=wall, 0=floor
+const LEVELS = [
+  { // LEVEL 1 — Open arena
+    name: 'SECTOR 1',
+    floorColor: '#181828', wallColor: '#445566', wallHi: '#6688aa', wallSh: '#223344',
+    bgColor: '#0d1117',
+    map: [
+      [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+      [1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+      [1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+      [1,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,0,0,0,1],
+      [1,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,0,0,0,1],
+      [1,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1],
+      [1,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1],
+      [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+      [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+      [1,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1],
+      [1,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1],
+      [1,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,0,0,0,1],
+      [1,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,0,0,0,1],
+      [1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+      [1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+      [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+    ],
+    playerStart: { x: 3, y: 7 },
+    spawnPoints: [{x:27,y:1},{x:27,y:13},{x:1,y:13},{x:15,y:1}],
+    waves: [
+      [{type:'chaser',delay:0},{type:'chaser',delay:0.8},{type:'chaser',delay:0.8},{type:'chaser',delay:0.8}],
+      [{type:'chaser',delay:0},{type:'chaser',delay:0.5},{type:'chaser',delay:0.5},{type:'chaser',delay:0.5},{type:'chaser',delay:0.5},{type:'chaser',delay:0.5}],
+    ],
+  },
+  { // LEVEL 2 — Corridors
+    name: 'SECTOR 2',
+    floorColor: '#151e18', wallColor: '#3a5544', wallHi: '#557766', wallSh: '#1a2e20',
+    bgColor: '#0a120d',
+    map: [
+      [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+      [1,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,1],
+      [1,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,1],
+      [1,0,0,1,0,0,0,1,0,0,1,1,1,0,0,0,1,1,1,0,0,0,0,1,0,0,1,0,0,1],
+      [1,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,1],
+      [1,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,1],
+      [1,0,0,1,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,1,0,0,1],
+      [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+      [1,0,0,1,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,1,0,0,1],
+      [1,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,1],
+      [1,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,1],
+      [1,0,0,1,0,0,0,1,0,0,1,1,1,0,0,0,1,1,1,0,0,0,0,1,0,0,1,0,0,1],
+      [1,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,1],
+      [1,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,1],
+      [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+      [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+    ],
+    playerStart: { x: 2, y: 7 },
+    spawnPoints: [{x:28,y:1},{x:28,y:13},{x:1,y:1},{x:1,y:13}],
+    waves: [
+      [{type:'chaser',delay:0},{type:'fast',delay:1.2},{type:'chaser',delay:0.6},{type:'fast',delay:1.0}],
+      [{type:'fast',delay:0},{type:'chaser',delay:0.5},{type:'fast',delay:0.5},{type:'chaser',delay:0.5},{type:'fast',delay:0.7}],
+      [{type:'fast',delay:0},{type:'fast',delay:0.4},{type:'chaser',delay:0.4},{type:'fast',delay:0.4},{type:'chaser',delay:0.4},{type:'fast',delay:0.4}],
+    ],
+  },
+  { // LEVEL 3 — Chokepoints, tanks
+    name: 'SECTOR 3',
+    floorColor: '#1e1610', wallColor: '#664433', wallHi: '#997755', wallSh: '#331a0a',
+    bgColor: '#120a05',
+    map: [
+      [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+      [1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1],
+      [1,0,1,1,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,1,0,0,0,0,0,1,1,0,0,1],
+      [1,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,1],
+      [1,0,0,0,0,0,1,0,0,0,0,0,0,1,1,1,1,0,0,0,0,0,0,1,0,0,0,0,0,1],
+      [1,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,1],
+      [1,1,0,0,1,0,0,0,0,0,0,0,0,1,0,0,1,0,0,0,0,0,0,0,1,0,0,1,1,1],
+      [1,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,1],
+      [1,1,0,0,1,0,0,0,0,0,0,0,0,1,0,0,1,0,0,0,0,0,0,0,1,0,0,1,1,1],
+      [1,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,1],
+      [1,0,0,0,0,0,1,0,0,0,0,0,0,1,1,1,1,0,0,0,0,0,0,1,0,0,0,0,0,1],
+      [1,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,1],
+      [1,0,1,1,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,1,0,0,0,0,0,1,1,0,0,1],
+      [1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1],
+      [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+      [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+    ],
+    playerStart: { x: 3, y: 7 },
+    spawnPoints: [{x:28,y:1},{x:28,y:14},{x:1,y:14},{x:15,y:1}],
+    waves: [
+      [{type:'chaser',delay:0},{type:'tank',delay:1.5},{type:'chaser',delay:0.6},{type:'chaser',delay:0.6}],
+      [{type:'tank',delay:0},{type:'chaser',delay:0.5},{type:'fast',delay:0.5},{type:'tank',delay:1.5},{type:'fast',delay:0.5}],
+      [{type:'tank',delay:0},{type:'tank',delay:1.2},{type:'fast',delay:0.4},{type:'chaser',delay:0.4},{type:'fast',delay:0.4},{type:'chaser',delay:0.4},{type:'tank',delay:1.5}],
+    ],
+  },
+  { // LEVEL 4 — Shooter enemies
+    name: 'SECTOR 4',
+    floorColor: '#1e1010', wallColor: '#663333', wallHi: '#995555', wallSh: '#331010',
+    bgColor: '#120505',
+    map: [
+      [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+      [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+      [1,0,0,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,0,0,0,1],
+      [1,0,0,1,0,0,0,0,0,0,0,1,0,0,0,0,0,1,0,0,0,0,0,0,0,1,0,0,0,1],
+      [1,0,0,1,0,0,0,0,0,0,0,1,0,0,0,0,0,1,0,0,0,0,0,0,0,1,0,0,0,1],
+      [1,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+      [1,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+      [1,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+      [1,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+      [1,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+      [1,0,0,1,0,0,0,0,0,0,0,1,0,0,0,0,0,1,0,0,0,0,0,0,0,1,0,0,0,1],
+      [1,0,0,1,0,0,0,0,0,0,0,1,0,0,0,0,0,1,0,0,0,0,0,0,0,1,0,0,0,1],
+      [1,0,0,1,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,0,0,0,1],
+      [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+      [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+      [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+    ],
+    playerStart: { x: 3, y: 7 },
+    spawnPoints: [{x:28,y:1},{x:28,y:14},{x:1,y:14},{x:28,y:7}],
+    waves: [
+      [{type:'shooter',delay:0},{type:'chaser',delay:0.8},{type:'chaser',delay:0.6},{type:'fast',delay:0.6}],
+      [{type:'shooter',delay:0},{type:'shooter',delay:1.5},{type:'tank',delay:0.8},{type:'fast',delay:0.5},{type:'chaser',delay:0.5}],
+      [{type:'shooter',delay:0},{type:'fast',delay:0.4},{type:'shooter',delay:1.2},{type:'tank',delay:0.8},{type:'fast',delay:0.4},{type:'chaser',delay:0.4},{type:'shooter',delay:1.5}],
+    ],
+  },
+  { // LEVEL 5 — All types + flankers
+    name: 'SECTOR 5',
+    floorColor: '#12101e', wallColor: '#443366', wallHi: '#665599', wallSh: '#221133',
+    bgColor: '#09060f',
+    map: [
+      [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+      [1,0,0,0,0,1,0,0,0,0,0,0,0,0,1,1,0,0,0,0,0,0,0,0,1,0,0,0,0,1],
+      [1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,1],
+      [1,0,0,1,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,1,0,0,1],
+      [1,0,0,1,0,0,0,0,0,1,0,0,1,1,0,0,1,1,0,1,0,0,0,0,0,0,1,0,0,1],
+      [1,1,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,1,1],
+      [1,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,1],
+      [1,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,1],
+      [1,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,1],
+      [1,1,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,1,1],
+      [1,0,0,1,0,0,0,0,0,1,0,0,1,1,0,0,1,1,0,1,0,0,0,0,0,0,1,0,0,1],
+      [1,0,0,1,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,1,0,0,1],
+      [1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,1],
+      [1,0,0,0,0,1,0,0,0,0,0,0,0,0,1,1,0,0,0,0,0,0,0,0,1,0,0,0,0,1],
+      [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+      [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+    ],
+    playerStart: { x: 3, y: 7 },
+    spawnPoints: [{x:28,y:1},{x:28,y:14},{x:1,y:14},{x:1,y:1},{x:15,y:14}],
+    waves: [
+      [{type:'flanker',delay:0},{type:'chaser',delay:0.6},{type:'shooter',delay:1.0},{type:'flanker',delay:0.8},{type:'fast',delay:0.5}],
+      [{type:'shooter',delay:0},{type:'flanker',delay:0.8},{type:'tank',delay:0.8},{type:'flanker',delay:0.6},{type:'fast',delay:0.4},{type:'chaser',delay:0.4}],
+      [{type:'flanker',delay:0},{type:'shooter',delay:0.8},{type:'tank',delay:0.8},{type:'flanker',delay:0.6},{type:'shooter',delay:0.8},{type:'fast',delay:0.4},{type:'flanker',delay:0.6},{type:'chaser',delay:0.4}],
+      [{type:'tank',delay:0},{type:'flanker',delay:0.5},{type:'shooter',delay:0.6},{type:'flanker',delay:0.5},{type:'tank',delay:0.8},{type:'fast',delay:0.4},{type:'flanker',delay:0.5},{type:'shooter',delay:0.8},{type:'chaser',delay:0.4}],
+    ],
+  },
+];
+
+// ============================================================
+// GAME STATE VARIABLES
+// ============================================================
+let currentLevelIdx = 0;
+let currentLevel = null;
+let map = [];
+let mapW = 0, mapH = 0;
+
+const camera = { x: 0, y: 0, shakeTimer: 0, shakeX: 0, shakeY: 0 };
+
+const player = {
+  x: 0, y: 0, angle: 0,
+  speed: CFG.PLAYER_SPEED,
+  health: 3, maxHealth: 3,
+  shootCooldown: 0, flashTimer: 0,
+  walkFrame: 0, walkTimer: 0,
+  invincibleTimer: 0,
+  score: 0,
+};
+
+let enemies = [];
+let bullets = [];
+let enemyBullets = [];
+let particles = [];
+let enemyIdCounter = 0;
+
+const spawnState = { waveIndex: 0, spawnTimer: 0, batchQueue: [] };
+let comboTimer = 0, comboCount = 0;
+let levelCompleteTimer = 0;
+let showWin = false;
+let menuTimer = 0;
+let gameTime = 0;
+
+// ============================================================
+// HELPERS
+// ============================================================
+function isWall(tx, ty) {
+  if (ty < 0 || ty >= mapH || tx < 0 || tx >= mapW) return true;
+  return map[ty][tx] === 1;
+}
+
+function resolveWallCollision(entity, radius) {
+  const r = radius;
+  for (let iter = 0; iter < 3; iter++) {
+    const corners = [
+      { x: entity.x - r, y: entity.y - r },
+      { x: entity.x + r, y: entity.y - r },
+      { x: entity.x - r, y: entity.y + r },
+      { x: entity.x + r, y: entity.y + r },
+    ];
+    let resolved = false;
+    for (const c of corners) {
+      const tx = Math.floor(c.x / CFG.TILE);
+      const ty = Math.floor(c.y / CFG.TILE);
+      if (isWall(tx, ty)) {
+        const tLeft   = tx * CFG.TILE, tRight  = tLeft + CFG.TILE;
+        const tTop    = ty * CFG.TILE, tBottom = tTop  + CFG.TILE;
+        const ovLeft   = entity.x + r - tLeft;
+        const ovRight  = tRight - (entity.x - r);
+        const ovTop    = entity.y + r - tTop;
+        const ovBottom = tBottom - (entity.y - r);
+        const minOv = Math.min(ovLeft, ovRight, ovTop, ovBottom);
+        if      (minOv === ovLeft)   entity.x -= ovLeft;
+        else if (minOv === ovRight)  entity.x += ovRight - (tRight - entity.x - r) * 2;
+        else if (minOv === ovTop)    entity.y -= ovTop;
+        else                         entity.y += ovBottom - (tBottom - entity.y - r) * 2;
+        resolved = true;
+      }
+    }
+    if (!resolved) break;
+  }
+}
+
+// ============================================================
+// ENEMY FACTORY
+// ============================================================
+const ENEMY_DEFS = {
+  chaser:  { speed: 58,  hp: 1, radius: 6, score: 100, color: '#ee4444' },
+  fast:    { speed: 115, hp: 1, radius: 5, score: 150, color: '#ffaa22' },
+  tank:    { speed: 38,  hp: 4, radius: 8, score: 300, color: '#44aa44' },
+  shooter: { speed: 48,  hp: 2, radius: 6, score: 250, color: '#aa44ee' },
+  flanker: { speed: 72,  hp: 2, radius: 6, score: 200, color: '#44aaee' },
+};
+
+function createEnemy(type, x, y) {
+  const def = ENEMY_DEFS[type];
+  return {
+    id: enemyIdCounter++,
+    x, y, vx: 0, vy: 0,
+    type, ...def,
+    maxHp: def.hp,
+    angle: 0,
+    shootCooldown: 1.5 + Math.random(),
+    flashTimer: 0,
+    walkTimer: 0, walkFrame: 0,
+    sineTimer: Math.random() * Math.PI * 2,
+  };
+}
+
+function spawnEnemy(type) {
+  const pts = currentLevel.spawnPoints;
+  const pt = pts[Math.floor(Math.random() * pts.length)];
+  const ox = (Math.random() - 0.5) * CFG.TILE;
+  const oy = (Math.random() - 0.5) * CFG.TILE;
+  enemies.push(createEnemy(type, pt.x * CFG.TILE + CFG.TILE / 2 + ox, pt.y * CFG.TILE + CFG.TILE / 2 + oy));
+}
+
+// ============================================================
+// ENEMY AI
+// ============================================================
+function steerAngle(enemy, desiredAngle) {
+  const probes = [desiredAngle, desiredAngle + 0.45, desiredAngle - 0.45, desiredAngle + 0.9, desiredAngle - 0.9];
+  for (const a of probes) {
+    const px = enemy.x + Math.cos(a) * (enemy.radius + 2);
+    const py = enemy.y + Math.sin(a) * (enemy.radius + 2);
+    if (!isWall(Math.floor(px / CFG.TILE), Math.floor(py / CFG.TILE))) return a;
+  }
+  return desiredAngle;
+}
+
+function updateEnemyAI(enemy, dt) {
+  const dx = player.x - enemy.x;
+  const dy = player.y - enemy.y;
+  const dist = Math.hypot(dx, dy);
+  const directAngle = Math.atan2(dy, dx);
+  enemy.sineTimer += dt;
+
+  if (dist > CFG.ACTIVATION_R && enemy.type !== 'shooter') {
+    enemy.vx *= 0.85;
+    enemy.vy *= 0.85;
+    enemy.x += enemy.vx * dt;
+    enemy.y += enemy.vy * dt;
+    resolveWallCollision(enemy, enemy.radius);
+    return;
+  }
+
+  let moveAngle = directAngle;
+
+  switch (enemy.type) {
+    case 'chaser':
+      moveAngle = steerAngle(enemy, directAngle);
+      enemy.vx = Math.cos(moveAngle) * enemy.speed;
+      enemy.vy = Math.sin(moveAngle) * enemy.speed;
+      break;
+
+    case 'fast':
+      const perp = directAngle + Math.PI / 2;
+      const sway = Math.sin(enemy.sineTimer * 4) * 35;
+      enemy.vx = Math.cos(directAngle) * enemy.speed + Math.cos(perp) * sway;
+      enemy.vy = Math.sin(directAngle) * enemy.speed + Math.sin(perp) * sway;
+      moveAngle = steerAngle(enemy, directAngle);
+      if (moveAngle !== directAngle) {
+        enemy.vx = Math.cos(moveAngle) * enemy.speed;
+        enemy.vy = Math.sin(moveAngle) * enemy.speed;
+      }
+      break;
+
+    case 'tank':
+      moveAngle = steerAngle(enemy, directAngle);
+      enemy.vx = Math.cos(moveAngle) * enemy.speed;
+      enemy.vy = Math.sin(moveAngle) * enemy.speed;
+      enemy.angle = directAngle + Math.sin(enemy.sineTimer * 2) * 0.08;
+      break;
+
+    case 'shooter':
+      enemy.angle = directAngle;
+      if (dist > 120) {
+        moveAngle = steerAngle(enemy, directAngle);
+        enemy.vx = Math.cos(moveAngle) * enemy.speed;
+        enemy.vy = Math.sin(moveAngle) * enemy.speed;
+      } else if (dist < 75) {
+        const awayAngle = directAngle + Math.PI;
+        moveAngle = steerAngle(enemy, awayAngle);
+        enemy.vx = Math.cos(moveAngle) * enemy.speed * 0.6;
+        enemy.vy = Math.sin(moveAngle) * enemy.speed * 0.6;
+      } else {
+        enemy.vx *= 0.85;
+        enemy.vy *= 0.85;
+        enemy.shootCooldown -= dt;
+        if (enemy.shootCooldown <= 0) {
+          enemy.shootCooldown = 2.2;
+          // Spread shot: 3 bullets slightly fanned
+          for (let s = -1; s <= 1; s++) {
+            const ba = directAngle + s * 0.15;
+            enemyBullets.push({
+              x: enemy.x + Math.cos(ba) * 10,
+              y: enemy.y + Math.sin(ba) * 10,
+              vx: Math.cos(ba) * 130,
+              vy: Math.sin(ba) * 130,
+              life: 2.0,
+            });
+          }
+        }
+      }
+      break;
+
+    case 'flanker':
+      const sideOffset = (enemy.id % 2 === 0 ? 1 : -1) * Math.PI / 2;
+      const blend = Math.min(dist / 140, 1);
+      const finalAngle = directAngle + sideOffset * blend;
+      moveAngle = steerAngle(enemy, finalAngle);
+      enemy.vx = Math.cos(moveAngle) * enemy.speed;
+      enemy.vy = Math.sin(moveAngle) * enemy.speed;
+      break;
+  }
+
+  enemy.x += enemy.vx * dt;
+  enemy.y += enemy.vy * dt;
+  resolveWallCollision(enemy, enemy.radius);
+
+  // Walk animation
+  if (Math.hypot(enemy.vx, enemy.vy) > 5) {
+    enemy.walkTimer += dt;
+    if (enemy.walkTimer > 0.12) { enemy.walkTimer = 0; enemy.walkFrame = 1 - enemy.walkFrame; }
+  }
+  if (enemy.flashTimer > 0) enemy.flashTimer -= dt;
+}
+
+// ============================================================
+// PLAYER UPDATE
+// ============================================================
+function playerShoot() {
+  if (player.shootCooldown > 0 || gameState !== STATES.PLAYING) return;
+  player.shootCooldown = CFG.SHOOT_RATE;
+  player.flashTimer = CFG.MUZZLE_DUR;
+  const tipX = player.x + Math.cos(player.angle) * 12;
+  const tipY = player.y + Math.sin(player.angle) * 12;
+  bullets.push({ x: tipX, y: tipY, vx: Math.cos(player.angle) * CFG.BULLET_SPEED, vy: Math.sin(player.angle) * CFG.BULLET_SPEED, life: CFG.BULLET_LIFE });
+}
+
+function updatePlayer(dt) {
+  let dx = 0, dy = 0;
+  if (keys['ArrowLeft']  || keys['a'] || keys['A']) dx -= 1;
+  if (keys['ArrowRight'] || keys['d'] || keys['D']) dx += 1;
+  if (keys['ArrowUp']    || keys['w'] || keys['W']) dy -= 1;
+  if (keys['ArrowDown']  || keys['s'] || keys['S']) dy += 1;
+  if (dx !== 0 && dy !== 0) { dx *= 0.7071; dy *= 0.7071; }
+
+  player.x += dx * player.speed * dt;
+  player.y += dy * player.speed * dt;
+  resolveWallCollision(player, CFG.PLAYER_R);
+
+  if (dx !== 0 || dy !== 0) {
+    player.walkTimer += dt;
+    if (player.walkTimer > 0.14) { player.walkTimer = 0; player.walkFrame = 1 - player.walkFrame; }
+  }
+
+  const wx = mouse.x + camera.x, wy = mouse.y + camera.y;
+  player.angle = Math.atan2(wy - player.y, wx - player.x);
+
+  if (player.shootCooldown > 0) player.shootCooldown -= dt;
+  if (player.flashTimer > 0) player.flashTimer -= dt;
+  if (player.invincibleTimer > 0) player.invincibleTimer -= dt;
+  if (mouse.down) playerShoot();
+}
+
+// ============================================================
+// BULLET UPDATES
+// ============================================================
+function spawnSpark(x, y) {
+  for (let i = 0; i < 4; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const spd = 30 + Math.random() * 50;
+    particles.push({ x, y, vx: Math.cos(a) * spd, vy: Math.sin(a) * spd, color: Math.random() > 0.5 ? '#ffff88' : '#ffffff', size: 1.5, life: 0.25, maxLife: 0.25 });
+  }
+}
+
+function updateBullets(dt) {
+  for (let i = bullets.length - 1; i >= 0; i--) {
+    const b = bullets[i];
+    b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt;
+    const tx = Math.floor(b.x / CFG.TILE), ty = Math.floor(b.y / CFG.TILE);
+    if (b.life <= 0 || isWall(tx, ty)) {
+      if (isWall(tx, ty)) spawnSpark(b.x, b.y);
+      bullets.splice(i, 1);
+    }
+  }
+}
+
+function updateEnemyBullets(dt) {
+  for (let i = enemyBullets.length - 1; i >= 0; i--) {
+    const b = enemyBullets[i];
+    b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt;
+    const tx = Math.floor(b.x / CFG.TILE), ty = Math.floor(b.y / CFG.TILE);
+    if (b.life <= 0 || isWall(tx, ty)) {
+      if (isWall(tx, ty)) spawnSpark(b.x, b.y);
+      enemyBullets.splice(i, 1);
+    }
+  }
+}
+
+// ============================================================
+// COLLISIONS
+// ============================================================
+function spawnDeathParticles(x, y, color) {
+  for (let i = 0; i < 10; i++) {
+    const a = (Math.PI * 2 / 10) * i + Math.random() * 0.4;
+    const spd = 45 + Math.random() * 65;
+    const life = 0.4 + Math.random() * 0.35;
+    particles.push({ x, y, vx: Math.cos(a) * spd, vy: Math.sin(a) * spd, color, size: 2 + Math.random() * 2, life, maxLife: life });
+  }
+}
+
+let floatingTexts = [];
+
+function onEnemyKilled(enemy) {
+  spawnDeathParticles(enemy.x, enemy.y, enemy.color);
+  if (comboTimer > 0) comboCount++;
+  else comboCount = 1;
+  comboTimer = CFG.COMBO_WINDOW;
+  const mult = Math.min(comboCount, 5);
+  const gained = enemy.score * mult;
+  player.score += gained;
+  if (comboCount > 1) {
+    floatingTexts.push({ x: enemy.x, y: enemy.y - 10, text: `x${comboCount} COMBO!`, life: 1.0, maxLife: 1.0, color: '#ffdd44' });
+  } else {
+    floatingTexts.push({ x: enemy.x, y: enemy.y - 10, text: `+${gained}`, life: 0.7, maxLife: 0.7, color: '#ffffff' });
+  }
+}
+
+function checkCollisions() {
+  // Player bullets vs enemies
+  for (let bi = bullets.length - 1; bi >= 0; bi--) {
+    const b = bullets[bi];
+    let hit = false;
+    for (let ei = enemies.length - 1; ei >= 0; ei--) {
+      const e = enemies[ei];
+      if (Math.hypot(b.x - e.x, b.y - e.y) < e.radius + 2) {
+        bullets.splice(bi, 1);
+        e.hp--;
+        e.flashTimer = 0.1;
+        if (e.hp <= 0) { onEnemyKilled(e); enemies.splice(ei, 1); }
+        hit = true; break;
+      }
+    }
+  }
+
+  // Enemy bullets vs player
+  if (player.invincibleTimer <= 0) {
+    for (let i = enemyBullets.length - 1; i >= 0; i--) {
+      const b = enemyBullets[i];
+      if (Math.hypot(b.x - player.x, b.y - player.y) < CFG.PLAYER_R + 3) {
+        enemyBullets.splice(i, 1);
+        damagePlayer();
+      }
+    }
+  }
+
+  // Enemies vs player (melee)
+  if (player.invincibleTimer <= 0) {
+    for (const e of enemies) {
+      if (Math.hypot(e.x - player.x, e.y - player.y) < CFG.PLAYER_R + e.radius) {
+        damagePlayer();
+        const a = Math.atan2(player.y - e.y, player.x - e.x);
+        player.x += Math.cos(a) * 18;
+        player.y += Math.sin(a) * 18;
+        resolveWallCollision(player, CFG.PLAYER_R);
+        break;
+      }
+    }
+  }
+}
+
+function damagePlayer() {
+  player.health--;
+  player.invincibleTimer = CFG.INVINCIBILITY;
+  camera.shakeTimer = CFG.SHAKE_DUR;
+  if (player.health <= 0) transitionTo(STATES.GAME_OVER);
+}
+
+// ============================================================
+// SPAWNING
+// ============================================================
+function updateSpawning(dt) {
+  spawnState.spawnTimer -= dt;
+  if (spawnState.batchQueue.length > 0 && spawnState.spawnTimer <= 0) {
+    const entry = spawnState.batchQueue.shift();
+    spawnState.spawnTimer = entry.delay;
+    spawnEnemy(entry.type);
+  }
+  if (spawnState.batchQueue.length === 0 && enemies.length === 0) {
+    if (spawnState.waveIndex < currentLevel.waves.length) {
+      const wave = currentLevel.waves[spawnState.waveIndex];
+      spawnState.batchQueue = wave.map(e => ({ ...e }));
+      spawnState.waveIndex++;
+      spawnState.spawnTimer = 1.2;
+    } else {
+      transitionTo(STATES.LEVEL_COMPLETE);
+    }
+  }
+}
+
+// ============================================================
+// PARTICLES
+// ============================================================
+function updateParticles(dt) {
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    p.vx *= 0.90; p.vy *= 0.90;
+    p.life -= dt;
+    if (p.life <= 0) particles.splice(i, 1);
+  }
+  for (let i = floatingTexts.length - 1; i >= 0; i--) {
+    const t = floatingTexts[i];
+    t.y -= 22 * dt;
+    t.life -= dt;
+    if (t.life <= 0) floatingTexts.splice(i, 1);
+  }
+}
+
+// ============================================================
+// TRANSITIONS
+// ============================================================
+function transitionTo(state) {
+  if (state === gameState) return;
+  gameState = state;
+  if (state === STATES.LEVEL_COMPLETE) {
+    const bonus = 500 * (currentLevelIdx + 1);
+    player.score += bonus;
+    floatingTexts.push({ x: player.x, y: player.y - 20, text: `SECTOR CLEAR! +${bonus}`, life: 2.5, maxLife: 2.5, color: '#44ffaa' });
+    levelCompleteTimer = CFG.LEVEL_COMPLETE_DELAY;
+  }
+  if (state === STATES.GAME_OVER && player.health > 0) showWin = true;
+}
+
+function startNextLevel() {
+  currentLevelIdx++;
+  if (currentLevelIdx >= LEVELS.length) {
+    showWin = true;
+    gameState = STATES.GAME_OVER;
+    return;
+  }
+  loadLevel(currentLevelIdx);
+  gameState = STATES.PLAYING;
+}
+
+function loadLevel(idx) {
+  currentLevel = LEVELS[idx];
+  map = currentLevel.map;
+  mapH = map.length; mapW = map[0].length;
+  player.x = currentLevel.playerStart.x * CFG.TILE + CFG.TILE / 2;
+  player.y = currentLevel.playerStart.y * CFG.TILE + CFG.TILE / 2;
+  enemies.length = 0; bullets.length = 0; enemyBullets.length = 0;
+  particles.length = 0; floatingTexts.length = 0;
+  spawnState.waveIndex = 0; spawnState.batchQueue = []; spawnState.spawnTimer = 1.5;
+  comboTimer = 0; comboCount = 0;
+  gameTime = 0;
+}
+
+function startGame() {
+  currentLevelIdx = 0;
+  player.score = 0; player.health = 3;
+  player.invincibleTimer = 0; player.shootCooldown = 0;
+  showWin = false;
+  loadLevel(0);
+  gameState = STATES.PLAYING;
+}
+
+// ============================================================
+// RENDERING
+// ============================================================
+function updateCamera() {
+  camera.x = Math.floor(player.x - CFG.W / 2);
+  camera.y = Math.floor(player.y - CFG.H / 2);
+  camera.x = Math.max(0, Math.min(camera.x, mapW * CFG.TILE - CFG.W));
+  camera.y = Math.max(0, Math.min(camera.y, mapH * CFG.TILE - CFG.H));
+  if (camera.shakeTimer > 0) {
+    camera.shakeTimer -= 1 / 60;
+    camera.shakeX = (Math.random() - 0.5) * CFG.SHAKE_MAG * 2;
+    camera.shakeY = (Math.random() - 0.5) * CFG.SHAKE_MAG * 2;
+  } else {
+    camera.shakeX = 0; camera.shakeY = 0;
+  }
+}
+
+function wx(worldX) { return worldX - camera.x + camera.shakeX; }
+function wy(worldY) { return worldY - camera.y + camera.shakeY; }
+
+function renderMap() {
+  const T = CFG.TILE;
+  const cl = currentLevel;
+  // Fill background
+  ctx.fillStyle = cl.bgColor;
+  ctx.fillRect(0, 0, CFG.W, CFG.H);
+
+  const startCol = Math.floor(camera.x / T);
+  const endCol   = Math.ceil((camera.x + CFG.W) / T);
+  const startRow = Math.floor(camera.y / T);
+  const endRow   = Math.ceil((camera.y + CFG.H) / T);
+
+  for (let row = startRow; row <= endRow; row++) {
+    for (let col = startCol; col <= endCol; col++) {
+      if (row < 0 || row >= mapH || col < 0 || col >= mapW) continue;
+      const sx = wx(col * T), sy = wy(row * T);
+      if (map[row][col] === 0) {
+        ctx.fillStyle = cl.floorColor;
+        ctx.fillRect(sx, sy, T, T);
+        ctx.fillStyle = 'rgba(0,0,0,0.15)';
+        ctx.fillRect(sx, sy + T - 1, T, 1);
+        ctx.fillRect(sx + T - 1, sy, 1, T);
+      } else {
+        ctx.fillStyle = cl.wallColor;
+        ctx.fillRect(sx, sy, T, T);
+        ctx.fillStyle = cl.wallHi;
+        ctx.fillRect(sx, sy, T, 1);
+        ctx.fillRect(sx, sy, 1, T);
+        ctx.fillStyle = cl.wallSh;
+        ctx.fillRect(sx, sy + T - 1, T, 1);
+        ctx.fillRect(sx + T - 1, sy, 1, T);
+      }
+    }
+  }
+}
+
+function renderParticles() {
+  for (const p of particles) {
+    const alpha = Math.max(0, p.life / p.maxLife);
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = p.color;
+    ctx.fillRect(wx(p.x) - p.size / 2, wy(p.y) - p.size / 2, p.size, p.size);
+  }
+  ctx.globalAlpha = 1;
+
+  ctx.textBaseline = 'top';
+  for (const t of floatingTexts) {
+    const alpha = Math.max(0, t.life / t.maxLife);
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = t.color;
+    ctx.font = 'bold 7px "Courier New"';
+    ctx.textAlign = 'center';
+    ctx.fillText(t.text, wx(t.x), wy(t.y));
+  }
+  ctx.globalAlpha = 1;
+  ctx.textAlign = 'left';
+}
+
+function renderBullets() {
+  ctx.fillStyle = '#ffff44';
+  for (const b of bullets) {
+    ctx.save();
+    ctx.translate(wx(b.x), wy(b.y));
+    ctx.rotate(Math.atan2(b.vy, b.vx));
+    ctx.fillRect(-3, -1, 6, 2);
+    ctx.restore();
+  }
+  ctx.fillStyle = '#ff8844';
+  for (const b of enemyBullets) {
+    ctx.save();
+    ctx.translate(wx(b.x), wy(b.y));
+    ctx.rotate(Math.atan2(b.vy, b.vx));
+    ctx.fillRect(-3, -1, 6, 2);
+    ctx.restore();
+  }
+}
+
+function drawEnemyShape(enemy) {
+  const e = enemy;
+  const r = e.radius;
+  ctx.save();
+  ctx.translate(wx(e.x), wy(e.y));
+  ctx.rotate(Math.atan2(player.y - e.y, player.x - e.x));
+
+  switch (e.type) {
+    case 'chaser':
+      // Red diamond body
+      ctx.fillStyle = '#cc3333';
+      ctx.beginPath(); ctx.moveTo(0, -r); ctx.lineTo(r, 0); ctx.lineTo(0, r); ctx.lineTo(-r, 0); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#ff5555';
+      ctx.fillRect(-1, -2, 2, 4);
+      break;
+    case 'fast':
+      // Orange slim triangle
+      ctx.fillStyle = '#dd7700';
+      ctx.beginPath(); ctx.moveTo(r + 2, 0); ctx.lineTo(-r, -r + 2); ctx.lineTo(-r, r - 2); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#ffbb33';
+      ctx.fillRect(0, -1, r, 2);
+      break;
+    case 'tank':
+      // Green chunky square with tracks
+      ctx.fillStyle = '#226622';
+      ctx.fillRect(-r, -r, r * 2, r * 2);
+      ctx.fillStyle = '#44aa44';
+      ctx.fillRect(-r + 1, -r + 1, r * 2 - 2, r * 2 - 2);
+      // Gun barrel
+      ctx.fillStyle = '#557755';
+      ctx.fillRect(0, -2, r + 3, 4);
+      // HP bar on tank (mini)
+      ctx.fillStyle = '#003300';
+      ctx.fillRect(-r, -r - 4, r * 2, 3);
+      ctx.fillStyle = '#00cc00';
+      ctx.fillRect(-r, -r - 4, (r * 2) * (e.hp / e.maxHp), 3);
+      break;
+    case 'shooter':
+      // Purple circle body
+      ctx.fillStyle = '#772299';
+      ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#bb44ff';
+      ctx.beginPath(); ctx.arc(0, 0, r - 2, 0, Math.PI * 2); ctx.fill();
+      // Gun barrel
+      ctx.fillStyle = '#cc88ff';
+      ctx.fillRect(r - 2, -1, 5, 2);
+      break;
+    case 'flanker':
+      // Cyan arrow shape
+      ctx.fillStyle = '#1177aa';
+      ctx.beginPath(); ctx.moveTo(r + 2, 0); ctx.lineTo(-r, -r + 1); ctx.lineTo(-2, 0); ctx.lineTo(-r, r - 1); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#44bbee';
+      ctx.beginPath(); ctx.moveTo(r, 0); ctx.lineTo(-r + 2, -(r - 3)); ctx.lineTo(-1, 0); ctx.lineTo(-r + 2, r - 3); ctx.closePath(); ctx.fill();
+      break;
+  }
+
+  // Hit flash overlay
+  if (e.flashTimer > 0) {
+    ctx.globalAlpha = 0.7;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(0, 0, r + 1, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+
+  ctx.restore();
+}
+
+function renderEnemies() {
+  for (const e of enemies) drawEnemyShape(e);
+}
+
+function renderPlayer() {
+  if (player.invincibleTimer > 0 && Math.floor(player.invincibleTimer / 0.1) % 2 === 0) return;
+
+  ctx.save();
+  ctx.translate(wx(player.x), wy(player.y));
+  ctx.rotate(player.angle);
+
+  // Shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.beginPath(); ctx.ellipse(1, 2, 6, 4, 0, 0, Math.PI * 2); ctx.fill();
+
+  // Body
+  ctx.fillStyle = '#224488';
+  ctx.fillRect(-4, -4, 8, 8);
+  ctx.fillStyle = '#3366cc';
+  ctx.fillRect(-3, -3, 6, 6);
+
+  // Head
+  ctx.fillStyle = '#cc9966';
+  ctx.fillRect(-2, -6, 4, 4);
+  ctx.fillStyle = '#ffcc99';
+  ctx.fillRect(-2, -5, 3, 3);
+
+  // Gun barrel
+  ctx.fillStyle = '#888888';
+  ctx.fillRect(3, -1, 6, 2);
+  ctx.fillStyle = '#aaaaaa';
+  ctx.fillRect(3, -1, 5, 1);
+
+  // Legs
+  ctx.fillStyle = '#112244';
+  if (player.walkFrame === 0) {
+    ctx.fillRect(-4, 4, 3, 4);
+    ctx.fillRect(1, 4, 3, 3);
+  } else {
+    ctx.fillRect(-4, 4, 3, 3);
+    ctx.fillRect(1, 4, 3, 4);
+  }
+
+  // Muzzle flash
+  if (player.flashTimer > 0) {
+    const alpha = player.flashTimer / CFG.MUZZLE_DUR;
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = '#ffffaa';
+    ctx.fillRect(7, -3, 5, 6);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(8, -2, 3, 4);
+    ctx.globalAlpha = 1;
+  }
+
+  ctx.restore();
+}
+
+function renderHUD() {
+  const T = CFG.TILE;
+
+  // Top bar
+  ctx.fillStyle = 'rgba(0,0,0,0.75)';
+  ctx.fillRect(0, 0, CFG.W, 14);
+
+  // Score
+  ctx.fillStyle = '#ffdd44';
+  ctx.font = '8px "Courier New"';
+  ctx.textBaseline = 'top';
+  ctx.textAlign = 'left';
+  ctx.fillText('SCORE:' + String(player.score).padStart(7, '0'), 4, 3);
+
+  // Level name
+  ctx.fillStyle = '#44aaff';
+  ctx.textAlign = 'center';
+  ctx.fillText(currentLevel.name, CFG.W / 2, 3);
+
+  // Health hearts
+  for (let i = 0; i < player.maxHealth; i++) {
+    ctx.fillStyle = i < player.health ? '#ff4444' : '#442222';
+    ctx.fillRect(CFG.W - 4 - (i + 1) * 12, 3, 9, 8);
+    if (i < player.health) {
+      ctx.fillStyle = '#ff8888';
+      ctx.fillRect(CFG.W - 4 - (i + 1) * 12, 3, 4, 4);
+    }
+  }
+
+  // Bottom bar
+  ctx.fillStyle = 'rgba(0,0,0,0.6)';
+  ctx.fillRect(0, CFG.H - 11, CFG.W, 11);
+  ctx.fillStyle = '#778899';
+  ctx.font = '7px "Courier New"';
+  ctx.textAlign = 'left';
+  const waveTxt = `WAVE ${Math.min(spawnState.waveIndex, currentLevel.waves.length)}/${currentLevel.waves.length}`;
+  ctx.fillText(waveTxt, 4, CFG.H - 9);
+  ctx.textAlign = 'right';
+  ctx.fillText(`ENEMIES: ${enemies.length + spawnState.batchQueue.length}`, CFG.W - 4, CFG.H - 9);
+  ctx.textAlign = 'left';
+}
+
+function renderMenu() {
+  ctx.fillStyle = '#09090f';
+  ctx.fillRect(0, 0, CFG.W, CFG.H);
+
+  // Scanlines
+  ctx.fillStyle = 'rgba(0,0,0,0.18)';
+  for (let y = 0; y < CFG.H; y += 2) ctx.fillRect(0, y, CFG.W, 1);
+
+  // Title
+  ctx.fillStyle = '#ff3333';
+  ctx.font = 'bold 28px "Courier New"';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('SECTOR ZERO', CFG.W / 2, CFG.H / 2 - 65);
+
+  ctx.fillStyle = '#cc2222';
+  ctx.font = 'bold 28px "Courier New"';
+  ctx.fillText('SECTOR ZERO', CFG.W / 2 + 1, CFG.H / 2 - 64);
+  ctx.fillStyle = '#ff5555';
+  ctx.fillText('SECTOR ZERO', CFG.W / 2, CFG.H / 2 - 65);
+
+  ctx.fillStyle = '#4488cc';
+  ctx.font = '9px "Courier New"';
+  ctx.fillText('TOP-DOWN SURVIVAL SHOOTER', CFG.W / 2, CFG.H / 2 - 42);
+
+  // Divider
+  ctx.fillStyle = '#333355';
+  ctx.fillRect(CFG.W / 2 - 80, CFG.H / 2 - 30, 160, 1);
+
+  // Controls
+  ctx.fillStyle = '#556677';
+  ctx.font = '8px "Courier New"';
+  ctx.fillText('WASD / ARROWS  —  MOVE', CFG.W / 2, CFG.H / 2 - 16);
+  ctx.fillText('MOUSE  —  AIM', CFG.W / 2, CFG.H / 2 - 4);
+  ctx.fillText('CLICK  —  SHOOT', CFG.W / 2, CFG.H / 2 + 8);
+
+  // Divider
+  ctx.fillStyle = '#333355';
+  ctx.fillRect(CFG.W / 2 - 80, CFG.H / 2 + 18, 160, 1);
+
+  // Enemy legend
+  ctx.font = '7px "Courier New"';
+  const types = [
+    { color: '#ee4444', label: 'CHASER' }, { color: '#ffaa22', label: 'FAST' },
+    { color: '#44aa44', label: 'TANK' },   { color: '#aa44ee', label: 'SHOOTER' },
+    { color: '#44aaee', label: 'FLANKER' },
+  ];
+  let ex = CFG.W / 2 - 110;
+  for (const t of types) {
+    ctx.fillStyle = t.color;
+    ctx.fillRect(ex, CFG.H / 2 + 25, 6, 6);
+    ctx.fillStyle = '#667788';
+    ctx.fillText(t.label, ex + 9, CFG.H / 2 + 25);
+    ex += 48;
+  }
+
+  // Blink
+  if (Math.floor(menuTimer / 0.55) % 2 === 0) {
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '9px "Courier New"';
+    ctx.fillText('— PRESS ANY KEY OR CLICK TO START —', CFG.W / 2, CFG.H / 2 + 50);
+  }
+
+  ctx.fillStyle = '#334455';
+  ctx.font = '7px "Courier New"';
+  ctx.fillText('5 SECTORS  •  COMBO SYSTEM  •  RETRO PIXEL ART', CFG.W / 2, CFG.H / 2 + 68);
+
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+}
+
+function renderLevelCompleteOverlay() {
+  const fade = Math.min(1, 1 - (levelCompleteTimer - 0.5) / (CFG.LEVEL_COMPLETE_DELAY - 0.5));
+  ctx.fillStyle = `rgba(0,0,0,${fade * 0.7})`;
+  ctx.fillRect(0, 0, CFG.W, CFG.H);
+  if (fade < 0.3) return;
+
+  ctx.globalAlpha = Math.min(1, (fade - 0.3) / 0.4);
+  ctx.fillStyle = '#44ffaa';
+  ctx.font = 'bold 18px "Courier New"';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('SECTOR CLEAR!', CFG.W / 2, CFG.H / 2 - 20);
+
+  ctx.fillStyle = '#aaffdd';
+  ctx.font = '10px "Courier New"';
+  ctx.fillText(currentLevel.name + ' COMPLETE', CFG.W / 2, CFG.H / 2 + 2);
+
+  ctx.fillStyle = '#ffdd44';
+  ctx.font = '8px "Courier New"';
+  ctx.fillText('SCORE: ' + String(player.score).padStart(7, '0'), CFG.W / 2, CFG.H / 2 + 18);
+
+  if (currentLevelIdx + 1 < LEVELS.length) {
+    if (Math.floor(levelCompleteTimer * 2) % 2 === 0) {
+      ctx.fillStyle = '#88aacc';
+      ctx.font = '8px "Courier New"';
+      ctx.fillText('NEXT: ' + LEVELS[currentLevelIdx + 1].name, CFG.W / 2, CFG.H / 2 + 34);
+    }
+  }
+
+  ctx.globalAlpha = 1;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+}
+
+function renderGameOverScreen() {
+  ctx.fillStyle = '#09090f';
+  ctx.fillRect(0, 0, CFG.W, CFG.H);
+
+  // Scanlines
+  ctx.fillStyle = 'rgba(0,0,0,0.15)';
+  for (let y = 0; y < CFG.H; y += 2) ctx.fillRect(0, y, CFG.W, 1);
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  if (showWin) {
+    ctx.fillStyle = '#ffdd44';
+    ctx.font = 'bold 20px "Courier New"';
+    ctx.fillText('MISSION COMPLETE', CFG.W / 2, CFG.H / 2 - 50);
+    ctx.fillStyle = '#44ffaa';
+    ctx.font = '10px "Courier New"';
+    ctx.fillText('ALL SECTORS CLEARED', CFG.W / 2, CFG.H / 2 - 28);
+  } else {
+    ctx.fillStyle = '#ff3333';
+    ctx.font = 'bold 22px "Courier New"';
+    ctx.fillText('MISSION FAILED', CFG.W / 2, CFG.H / 2 - 50);
+    ctx.fillStyle = '#884444';
+    ctx.font = '9px "Courier New"';
+    ctx.fillText('SOLDIER DOWN', CFG.W / 2, CFG.H / 2 - 30);
+  }
+
+  ctx.fillStyle = '#334455';
+  ctx.fillRect(CFG.W / 2 - 80, CFG.H / 2 - 18, 160, 1);
+
+  ctx.fillStyle = '#ffdd44';
+  ctx.font = '12px "Courier New"';
+  ctx.fillText('FINAL SCORE', CFG.W / 2, CFG.H / 2 - 4);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 20px "Courier New"';
+  ctx.fillText(String(player.score).padStart(7, '0'), CFG.W / 2, CFG.H / 2 + 16);
+
+  ctx.fillStyle = '#334455';
+  ctx.fillRect(CFG.W / 2 - 80, CFG.H / 2 + 30, 160, 1);
+
+  if (Math.floor(menuTimer / 0.55) % 2 === 0) {
+    ctx.fillStyle = '#aabbcc';
+    ctx.font = '8px "Courier New"';
+    ctx.fillText('PRESS R OR CLICK TO RESTART', CFG.W / 2, CFG.H / 2 + 44);
+  }
+
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+}
+
+// ============================================================
+// GAME LOOP
+// ============================================================
+let lastTime = 0;
+
+function gameLoop(ts) {
+  const dt = Math.min((ts - lastTime) / 1000, 0.05);
+  lastTime = ts;
+
+  switch (gameState) {
+    case STATES.MENU:
+      menuTimer += dt;
+      renderMenu();
+      break;
+
+    case STATES.PLAYING:
+      gameTime += dt;
+      if (comboTimer > 0) { comboTimer -= dt; if (comboTimer <= 0) comboCount = 0; }
+      updateCamera();
+      updatePlayer(dt);
+      for (const e of enemies) updateEnemyAI(e, dt);
+      updateBullets(dt);
+      updateEnemyBullets(dt);
+      updateParticles(dt);
+      updateSpawning(dt);
+      checkCollisions();
+      renderMap();
+      renderParticles();
+      renderBullets();
+      renderEnemies();
+      renderPlayer();
+      renderHUD();
+      break;
+
+    case STATES.LEVEL_COMPLETE:
+      levelCompleteTimer -= dt;
+      gameTime += dt;
+      updateCamera();
+      updateParticles(dt);
+      renderMap();
+      renderParticles();
+      renderPlayer();
+      renderHUD();
+      renderLevelCompleteOverlay();
+      if (levelCompleteTimer <= 0) startNextLevel();
+      break;
+
+    case STATES.GAME_OVER:
+      menuTimer += dt;
+      renderGameOverScreen();
+      break;
+  }
+
+  requestAnimationFrame(gameLoop);
+}
+
+requestAnimationFrame(ts => { lastTime = ts; requestAnimationFrame(gameLoop); });
+</script>
+</body>
+</html>
